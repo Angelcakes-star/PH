@@ -1,0 +1,400 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Humanoid — Neural Network ♡</title>
+
+<style>
+body {
+  background:#fff5f9;
+  color:#684b59;
+  font-family:system-ui,sans-serif;
+  padding:20px;
+  max-width:650px;
+  margin:auto;
+}
+h1 {font-family:Georgia,serif;color:#bd7898}
+.card {
+  background:white;
+  border:1px solid #efd9e4;
+  border-radius:18px;
+  padding:18px;
+  margin:16px 0;
+}
+textarea,input {
+  width:100%;
+  box-sizing:border-box;
+  border:1px solid #e8cbd9;
+  border-radius:12px;
+  padding:12px;
+  font:inherit;
+  margin:8px 0;
+}
+textarea {min-height:130px}
+button {
+  background:#d98eae;
+  color:white;
+  border:0;
+  border-radius:10px;
+  padding:12px 16px;
+  margin:5px 5px 5px 0;
+  font-weight:bold;
+}
+.output {
+  background:#fff7fa;
+  padding:12px;
+  border-radius:10px;
+  overflow-wrap:anywhere;
+  white-space:pre-wrap;
+}
+small {color:#9a7e89}
+</style>
+</head>
+
+<body>
+
+<h1>Project Humanoid ♡</h1>
+<p>Brain Laboratory · Experiment 003</p>
+
+<div class="card">
+<h2>Our first neural network</h2>
+<p>
+This network learns to predict the next token
+from the token before it.
+</p>
+
+<h3>Training examples</h3>
+<p><small>Each line is one training sentence.</small></p>
+
+<textarea id="training">Hello! How are you today?
+The little robot dreams of learning.
+Hello! The little robot dreams of learning.</textarea>
+
+<button onclick="train()">Train neural network</button>
+
+<h3>Training status</h3>
+<div class="output" id="status">
+Waiting for training...
+</div>
+</div>
+
+<div class="card">
+<h2>Generate text</h2>
+
+<p>Give Humanoid a starting phrase.</p>
+
+<input id="prompt" value="Hello!">
+
+<button onclick="generate()">Generate text</button>
+
+<h3>Generated result</h3>
+<div class="output" id="result">
+Waiting for generation...
+</div>
+</div>
+
+<div class="card">
+<h2>Network information</h2>
+<div class="output" id="info">Loading...</div>
+</div>
+
+<script>
+
+const VOCAB_KEY = "humanoid_permanent_vocabulary_v2";
+const MODEL_KEY = "humanoid_first_neural_network_v1";
+
+let vocabulary = [];
+let lookup = new Map();
+let weights = null;
+let biases = null;
+let modelReady = false;
+
+function splitText(text) {
+  return text.match(
+    /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?|[^\s\p{L}\p{N}]/gu
+  ) || [];
+}
+
+function rebuildLookup() {
+  lookup = new Map();
+
+  vocabulary.forEach((piece,id) => {
+    lookup.set(piece,id);
+  });
+}
+
+function saveVocabulary() {
+  localStorage.setItem(
+    VOCAB_KEY,
+    JSON.stringify(vocabulary)
+  );
+}
+
+function loadVocabulary() {
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(VOCAB_KEY)
+    );
+
+    if (
+      Array.isArray(saved) &&
+      saved.every(x => typeof x === "string") &&
+      new Set(saved).size === saved.length
+    ) {
+      vocabulary = saved;
+    }
+  } catch(error) {
+    vocabulary = [];
+  }
+
+  rebuildLookup();
+}
+
+function addPiece(piece) {
+  if (!lookup.has(piece)) {
+    const id = vocabulary.length;
+    vocabulary.push(piece);
+    lookup.set(piece,id);
+  }
+
+  return lookup.get(piece);
+}
+
+function softmax(values) {
+  const max = Math.max(...values);
+  const exps = values.map(x => Math.exp(x-max));
+  const total = exps.reduce((a,b) => a+b,0);
+
+  return exps.map(x => x/total);
+}
+
+function train() {
+
+  const lines = document
+    .getElementById("training")
+    .value.split("\n")
+    .map(x => x.trim())
+    .filter(Boolean);
+
+  if (lines.length === 0) {
+    alert("Please enter some training sentences.");
+    return;
+  }
+
+  const sequences = lines.map(line => {
+    const pieces = splitText(line);
+    return pieces.map(addPiece);
+  });
+
+  saveVocabulary();
+
+  const size = vocabulary.length;
+
+  if (size < 2) {
+    alert("Please enter more words.");
+    return;
+  }
+
+  // Initialize weights from scratch.
+  weights = new Float64Array(size*size);
+  biases = new Float64Array(size);
+
+  for (let i=0;i<weights.length;i++) {
+    weights[i] = (Math.random()-0.5)*0.02;
+  }
+
+  const learningRate = 0.08;
+  const epochs = 250;
+
+  let pairs = 0;
+
+  sequences.forEach(sequence => {
+    pairs += Math.max(0,sequence.length-1);
+  });
+
+  if (pairs === 0) {
+    alert("Please provide sentences with at least two tokens.");
+    return;
+  }
+
+  // Train the network using gradient descent.
+  for (let epoch=0;epoch<epochs;epoch++) {
+
+    for (const sequence of sequences) {
+
+      for (let p=0;p<sequence.length-1;p++) {
+
+        const current = sequence[p];
+        const target = sequence[p+1];
+
+        const logits = [];
+
+        for (let j=0;j<size;j++) {
+          logits.push(
+            weights[current*size+j]+biases[j]
+          );
+        }
+
+        const probabilities = softmax(logits);
+
+        for (let j=0;j<size;j++) {
+
+          const expected = j===target ? 1 : 0;
+          const error = probabilities[j]-expected;
+
+          weights[current*size+j] -=
+            learningRate*error;
+
+          biases[j] -= learningRate*error;
+        }
+      }
+    }
+  }
+
+  modelReady = true;
+
+  const model = {
+    tokens:vocabulary,
+    weights:Array.from(weights),
+    biases:Array.from(biases)
+  };
+
+  try {
+    localStorage.setItem(
+      MODEL_KEY,
+      JSON.stringify(model)
+    );
+
+    document.getElementById("status").textContent =
+      "Training complete!\n" +
+      "Training examples: "+lines.length+
+      "\nToken relationships: "+pairs+
+      "\nVocabulary size: "+size+
+      "\nTraining rounds: "+epochs+
+      "\nModel saved: YES";
+
+  } catch(error) {
+    document.getElementById("status").textContent =
+      "Training finished, but saving failed. "+
+      "Browser storage may be full.";
+  }
+
+  updateInfo();
+}
+
+function loadModel() {
+
+  try {
+
+    const saved = JSON.parse(
+      localStorage.getItem(MODEL_KEY)
+    );
+
+    if (
+      saved &&
+      JSON.stringify(saved.tokens) ===
+      JSON.stringify(vocabulary) &&
+      Array.isArray(saved.weights) &&
+      Array.isArray(saved.biases) &&
+      saved.weights.length === vocabulary.length*vocabulary.length &&
+      saved.biases.length === vocabulary.length
+    ) {
+
+      weights = Float64Array.from(saved.weights);
+      biases = Float64Array.from(saved.biases);
+      modelReady = true;
+
+      document.getElementById("status").textContent =
+        "Previously trained model loaded successfully.";
+
+    } else {
+      document.getElementById("status").textContent =
+        "No matching trained model yet. Train the network first.";
+    }
+
+  } catch(error) {
+    document.getElementById("status").textContent =
+      "No saved model found. Train the network first.";
+  }
+
+  updateInfo();
+}
+
+function generate() {
+
+  if (!modelReady) {
+    alert("Train the neural network first!");
+    return;
+  }
+
+  const startingText =
+    document.getElementById("prompt").value;
+
+  const pieces = splitText(startingText);
+
+  if (pieces.length===0) {
+    alert("Enter a starting phrase first.");
+    return;
+  }
+
+  const ids = pieces.map(piece => lookup.get(piece));
+
+  if (ids.some(id => id===undefined)) {
+    alert("That phrase contains words outside the vocabulary. Add them to your training examples and train again.");
+    return;
+  }
+
+  let current = ids[ids.length-1];
+  let output = startingText;
+
+  for (let step=0;step<25;step++) {
+
+    const size = vocabulary.length;
+    const logits = [];
+
+    for (let j=0;j<size;j++) {
+      logits.push(
+        weights[current*size+j]+biases[j]
+      );
+    }
+
+    const probabilities = softmax(logits);
+
+    // Sample a next token using the learned probabilities.
+    let random = Math.random();
+    let next = probabilities.length-1;
+
+    for (let j=0;j<probabilities.length;j++) {
+      random -= probabilities[j];
+
+      if (random<=0) {
+        next = j;
+        break;
+      }
+    }
+
+    output += vocabulary[next];
+    current = next;
+  }
+
+  document.getElementById("result").textContent =
+    output;
+}
+
+function updateInfo() {
+  document.getElementById("info").textContent =
+    "Vocabulary pieces: "+vocabulary.length+
+    "\nNetwork type: Single-layer neural network"+
+    "\nPretrained weights: None"+
+    "\nModel trained: "+(modelReady ? "Yes":"No")+
+    "\nModel storage: Browser localStorage";
+}
+
+loadVocabulary();
+loadModel();
+
+</script>
+</body>
+</html>
