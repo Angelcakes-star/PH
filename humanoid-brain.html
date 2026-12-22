@@ -1,0 +1,108 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Humanoid — Brain Lab ♡</title>
+<style>
+body {
+  background:#fff5f9;
+  color:#684b59;
+  font-family:system-ui,sans-serif;
+  padding:20px;
+  max-width:650px;
+  margin:auto;
+}
+h1 {font-family:Georgia,serif;color:#bd7898}
+.card {
+  background:white;
+  border:1px solid #efd9e4;
+  border-radius:18px;
+  padding:18px;
+  margin:16px 0;
+}
+textarea {
+  width:100%;
+  min-height:100px;
+  box-sizing:border-box;
+  border:1px solid #e8cbd9;
+  border-radius:12px;
+  padding:12px;
+  font:inherit;
+}
+button {
+  background:#d98eae;
+  color:white;
+  border:0;
+  border-radius:10px;
+  padding:12px 16px;
+  margin-top:10px;
+  font-weight:bold;
+}
+.output {
+  background:#fff7fa;
+  padding:12px;
+  border-radius:10px;
+  overflow-wrap:anywhere;
+}
+</style>
+</head>
+<body>
+
+<h1>Project Humanoid ♡</h1>
+<p>Brain Laboratory · Experiment 001</p>
+
+<div class="card">
+<h2>Our first tokenizer</h2>
+<p>Enter a sentence to convert it into numerical tokens.</p>
+
+<textarea id="input">Hello! How are you today?</textarea>
+<button onclick="tokenize()">Tokenize text</button>
+
+<h3>Vocabulary</h3>
+<div class="output" id="vocabulary">Waiting...</div>
+
+<h3>Numerical tokens</h3>
+<div class="output" id="numbers">Waiting...</div>
+
+<h3>Decoded sentence</h3>
+<div class="output" id="decoded">Waiting...</div>
+</div>
+
+<script>
+const vocabulary = new Map();
+const reverse = [];
+
+function getId(piece) {
+  if (!vocabulary.has(piece)) {
+    const id = reverse.length;
+    vocabulary.set(piece,id);
+    reverse.push(piece);
+  }
+  return vocabulary.get(piece);
+}
+
+function tokenize() {
+  const text = document.getElementById("input").value;
+
+  const pieces = text.match(
+    /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?|[^\s\p{L}\p{N}]/gu
+  ) || [];
+
+  const ids = pieces.map(getId);
+
+  document.getElementById("vocabulary").textContent =
+    reverse.map((piece,id)=>id+" = "+JSON.stringify(piece)).join("\n");
+
+  document.getElementById("numbers").textContent =
+    JSON.stringify(ids);
+
+  document.getElementById("decoded").textContent =
+    ids.map(id=>reverse[id]).join("");
+}
+tokenize();
+</script>
+
+</body>
+</html>
