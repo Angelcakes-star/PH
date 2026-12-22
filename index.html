@@ -98,7 +98,27 @@ function makeSliders(vals={}){$('sliders').innerHTML='';keys.forEach(k=>{let v=v
 makeSliders();
 function openCreate(c){$('formTitle').textContent=c?'Edit character':'Create a character';$('editId').value=c?.id||'';$('cName').value=c?.name||'';$('cDesc').value=c?.desc||'';$('cBack').value=c?.back||'';$('cPerson').value=c?.person||'';$('cSpeech').value=c?.speech||'';$('cRole').value=c?.role||'';$('cGreeting').value=c?.greeting||'';draftAvatar=c?.avatar||'';$('preview').src=draftAvatar||blankAvatar;makeSliders(c?.traits||{});page('create')}
 $('newChar').onclick=()=>openCreate();$('cancelEdit').onclick=()=>page(activeId?'chat':'home');$('avatarFile').onchange=e=>{let f=e.target.files[0];if(!f)return;let r=new FileReader();r.onload=()=>{draftAvatar=r.result;$('preview').src=draftAvatar};r.readAsDataURL(f)};$('removeAvatar').onclick=()=>{draftAvatar='';$('preview').src=blankAvatar;$('avatarFile').value=''};
-$('saveChar').onclick=()=>{let name=$('cName').value.trim();if(!name){alert('Please give your character a name first.');return}let id=$('editId').value||('char_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2));let old=characters.find(c=>c.id===id);let traits={};keys.forEach(k=>traits[k]=+$('s_'+k.replaceAll(' ','_')).value);let c={id,name,desc:$('cDesc').value,back:$('cBack').value,person:$('cPerson').value,speech:$('cSpeech').value,role:$('cRole').value,greeting:$('cGreeting').value,avatar:draftAvatar,traits,messages:old?.messages||[],memories:old?.memories||[]};let i=characters.findIndex(x=>x.id===id);if(i>=0)characters[i]=c;else characters.push(c);persist();activeId=id;page('chat')};
+$('saveChar').onclick=()=>{
+let name=$('cName').value.trim();
+if(!name){alert('Please give your character a name first.');return}
+let id=$('editId').value||('char_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2));
+let old=characters.find(c=>c.id===id);
+let traits={};
+keys.forEach(k=>traits[k]=+$('s_'+k.replaceAll(' ','_')).value);
+let c={id,name,desc:$('cDesc').value,back:$('cBack').value,person:$('cPerson').value,speech:$('cSpeech').value,role:$('cRole').value,greeting:$('cGreeting').value,avatar:draftAvatar,traits,messages:old?.messages||[],memories:old?.memories||[]};
+let i=characters.findIndex(x=>x.id===id);
+if(i>=0)characters[i]=c;
+else characters.push(c);
+
+if(!persist()){
+if(i>=0)characters[i]=old;
+else characters.pop();
+return;
+}
+
+activeId=id;
+page('chat');
+};
 function renderList(){$('charList').innerHTML='';if(!characters.length){$('charList').innerHTML='<div class="empty" style="grid-column:1/-1">୨୧<br><br>Your character library is waiting.<br>Create your first character to begin.</div>';return}characters.forEach(c=>{let d=document.createElement('div');d.className='charcard';d.innerHTML=`<img class="avatar" src="${avatar(c)}" alt=""><div class="name"></div><div class="desc"></div><div class="actions"><button class="softbtn primary">Chat</button><button class="softbtn">Edit</button><button class="softbtn">Delete</button></div>`;d.querySelector('.name').textContent=c.name;d.querySelector('.desc').textContent=c.desc||c.role||'Your character';let [chat,edit,del]=d.querySelectorAll('button');chat.onclick=()=>{activeId=c.id;page('chat')};edit.onclick=()=>openCreate(c);del.onclick=()=>{if(confirm('Delete '+c.name+' and their saved chat and memories?')){characters=characters.filter(x=>x.id!==c.id);persist();renderList()}};$('charList').append(d)})}
 function active(){return characters.find(c=>c.id===activeId)}
 function renderChat(){let c=active();if(!c){page('home');return}$('chatAvatar').src=avatar(c);$('chatName').textContent=c.name;$('chatDesc').textContent=c.desc||c.role||'';$('messages').innerHTML='';if(!c.messages.length&&c.greeting){c.messages.push({who:'them',text:c.greeting});persist()}c.messages.forEach(m=>{let d=document.createElement('div');d.className='msg '+(m.who==='me'?'me':'');if(m.who!=='me'){let im=document.createElement('img');im.className='avatar';im.src=avatar(c);d.append(im)}let b=document.createElement('div');b.className='bubble';b.textContent=m.text;d.append(b);$('messages').append(d)});$('messages').scrollTop=$('messages').scrollHeight}
