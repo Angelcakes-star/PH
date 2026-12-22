@@ -1,0 +1,477 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Humanoid — Experiment 005 ♡</title>
+<style>
+body {
+  background:#fff5f9;
+  color:#684b59;
+  font-family:system-ui,sans-serif;
+  padding:20px;
+  max-width:650px;
+  margin:auto;
+}
+h1 {font-family:Georgia,serif;color:#bd7898}
+.card {
+  background:white;
+  border:1px solid #efd9e4;
+  border-radius:18px;
+  padding:18px;
+  margin:16px 0;
+}
+textarea,input {
+  width:100%;
+  box-sizing:border-box;
+  border:1px solid #e8cbd9;
+  border-radius:12px;
+  padding:12px;
+  font:inherit;
+  margin:6px 0;
+}
+textarea {min-height:190px}
+button {
+  background:#d98eae;
+  color:white;
+  border:0;
+  border-radius:10px;
+  padding:12px 16px;
+  margin:5px 5px 5px 0;
+  font-weight:bold;
+}
+.output {
+  background:#fff7fa;
+  padding:12px;
+  border-radius:10px;
+  overflow-wrap:anywhere;
+  white-space:pre-wrap;
+}
+input[type=range] {accent-color:#d98eae}
+small {color:#9b7889}
+</style>
+</head>
+<body>
+
+<h1>Project Humanoid ♡</h1>
+<p>Brain Laboratory · Experiment 005</p>
+
+<div class="card">
+<h2>📚 Training laboratory</h2>
+<p>Give both networks the same sentences so we can compare their learning.</p>
+
+<textarea id="training">Hello! How are you today?
+The little robot dreams of learning.
+Hello! The little robot dreams of learning.
+Hello! My name is Humanoid.
+How are you today?
+The robot is learning language.
+Humanoid is a little robot.
+The little robot says hello!
+I am learning how to talk.
+The robot dreams of becoming smarter.
+Hello! I am Humanoid.
+The little robot is learning.
+Humanoid dreams of language.
+The robot says hello!
+I am a little robot.
+How are you?
+The little robot dreams.
+Hello! I am learning.
+The robot is becoming smarter.
+Humanoid says hello!</textarea>
+
+<p><small>Sentences are divided into training and validation groups automatically. Validation sentences are not used to update the model.</small></p>
+
+<button onclick="trainBoth()">Train and evaluate both networks</button>
+
+<div class="output" id="trainingInfo">Waiting for training...</div>
+</div>
+
+<div class="card">
+<h2>📊 Learning comparison</h2>
+<p>Lower loss means the model assigned better probabilities to the correct next tokens.</p>
+
+<h3>One-token model</h3>
+<div class="output" id="oneInfo">Not trained.</div>
+
+<h3>Three-token context model</h3>
+<div class="output" id="threeInfo">Not trained.</div>
+
+<h3>Comparison</h3>
+<div class="output" id="comparison">Waiting for evaluation.</div>
+</div>
+
+<div class="card">
+<h2>💬 Text generation</h2>
+
+<label for="prompt">Starting text</label>
+<input id="prompt" value="The little robot">
+
+<label for="temperature">Randomness: <span id="tempValue">0.8</span></label>
+<input id="temperature" type="range" min="0.2" max="1.5" step="0.1" value="0.8"
+oninput="document.getElementById('tempValue').textContent=this.value">
+
+<button onclick="generateText()">Generate with context model</button>
+<div class="output" id="generated">Waiting for a prompt...</div>
+</div>
+
+<div class="card">
+<h2>🧠 Experiment information</h2>
+<div class="output" id="modelInfo">No model trained yet.</div>
+</div>
+
+<script>
+const SAVE_KEY = "humanoid_experiment_005";
+const VOCAB_KEY = "humanoid_permanent_vocabulary_v2";
+
+let words = [];
+let ids = new Map();
+let contextModel = null;
+let oneModel = null;
+
+const EPOCHS = 250;
+const RATE = 0.06;
+const CONTEXT = 3;
+
+function splitText(text) {
+  return text.match(
+    /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?|[^\s\p{L}\p{N}]/gu
+  ) || [];
+}
+
+function addWord(word) {
+  if (!ids.has(word)) {
+    ids.set(word,words.length);
+    words.push(word);
+  }
+  return ids.get(word);
+}
+
+function softmax(scores) {
+  const max = Math.max(...scores);
+  const exps = scores.map(x=>Math.exp(x-max));
+  const sum = exps.reduce((a,b)=>a+b,0);
+  return exps.map(x=>x/sum);
+}
+
+function makeSamples(sequences, contextLength) {
+  const samples = [];
+
+  for (const sequence of sequences) {
+    for (let i=0;i<sequence.length;i++) {
+      samples.push({
+        context:sequence.slice(Math.max(0,i-contextLength),i),
+        target:sequence[i]
+      });
+    }
+  }
+  return samples;
+}
+
+function createModel(contextLength) {
+  const size = words.length;
+  const features = contextLength*size;
+
+  return {
+    contextLength,
+    size,
+    weights:new Float64Array(size*features),
+    biases:new Float64Array(size)
+  };
+}
+
+function probabilities(model, context) {
+  const size = model.size;
+  const featureCount = model.contextLength*size;
+  const scores = new Float64Array(size);
+
+  for (let output=0;output<size;output++) {
+    let score=model.biases[output];
+
+    for (let position=0;position<model.contextLength;position++) {
+      const token=context[context.length-model.contextLength+position];
+
+      if (token!==undefined) {
+        const index=output*featureCount+position*size+token;
+        score+=model.weights[index];
+      }
+    }
+
+    scores[output]=score;
+  }
+
+  return softmax(Array.from(scores));
+}
+
+function trainModel(model,samples) {
+  const size=model.size;
+  const featureCount=model.contextLength*size;
+
+  for (let epoch=0;epoch<EPOCHS;epoch++) {
+    for (const sample of samples) {
+      const probs=probabilities(model,sample.context);
+
+      for (let output=0;output<size;output++) {
+        const error=probs[output]-
+          (output===sample.target?1:0);
+
+        model.biases[output]-=RATE*error;
+
+        for (let position=0;position<model.contextLength;position++) {
+          const token=sample.context[
+            sample.context.length-model.contextLength+position
+          ];
+
+          if (token!==undefined) {
+            const index=output*featureCount+position*size+token;
+            model.weights[index]-=RATE*error;
+          }
+        }
+      }
+    }
+  }
+}
+
+function evaluate(model,samples) {
+  let total=0;
+  let count=0;
+
+  for (const sample of samples) {
+    const probs=probabilities(model,sample.context);
+    total-=Math.log(Math.max(probs[sample.target],1e-12));
+    count++;
+  }
+
+  return count ? total/count : null;
+}
+
+function trainBoth() {
+  const lines=document.getElementById("training")
+    .value.split("\n")
+    .map(x=>x.trim())
+    .filter(Boolean);
+
+  if (lines.length<5) {
+    alert("Please enter at least five sentences.");
+    return;
+  }
+
+  words=[];
+  ids=new Map();
+
+  const tokenized=lines.map(line=>splitText(line).map(addWord));
+
+  if (words.length>120) {
+    alert("This educational model supports up to 120 vocabulary pieces.");
+    return;
+  }
+
+  const split=Math.max(1,Math.floor(lines.length*0.8));
+  const trainingSequences=tokenized.slice(0,split);
+  const validationSequences=tokenized.slice(split);
+
+  const oneSamples=makeSamples(trainingSequences,1);
+  const threeSamples=makeSamples(trainingSequences,3);
+
+  const oneValidation=makeSamples(validationSequences,1);
+  const threeValidation=makeSamples(validationSequences,3);
+
+  oneModel=createModel(1);
+  contextModel=createModel(CONTEXT);
+
+  trainModel(oneModel,oneSamples);
+  trainModel(contextModel,threeSamples);
+
+  const oneTrainLoss=evaluate(oneModel,oneSamples);
+  const oneValLoss=evaluate(oneModel,oneValidation);
+
+  const threeTrainLoss=evaluate(contextModel,threeSamples);
+  const threeValLoss=evaluate(contextModel,threeValidation);
+
+  const saved={
+    words,
+    contextModel:{
+      contextLength:contextModel.contextLength,
+      size:contextModel.size,
+      weights:Array.from(contextModel.weights),
+      biases:Array.from(contextModel.biases)
+    },
+    oneModel:{
+      contextLength:oneModel.contextLength,
+      size:oneModel.size,
+      weights:Array.from(oneModel.weights),
+      biases:Array.from(oneModel.biases)
+    },
+    metrics:{
+      oneTrainLoss,
+      oneValLoss,
+      threeTrainLoss,
+      threeValLoss
+    }
+  };
+
+  try {
+    localStorage.setItem(SAVE_KEY,JSON.stringify(saved));
+  } catch(error) {
+    alert("The model could not be saved. Browser storage may be full.");
+    return;
+  }
+
+  document.getElementById("trainingInfo").textContent=
+    "Training complete!\n"+
+    "Training sentences: "+split+"\n"+
+    "Validation sentences: "+validationSequences.length+"\n"+
+    "Vocabulary size: "+words.length+"\n"+
+    "Training rounds: "+EPOCHS+"\n"+
+    "Model saved: YES";
+
+  document.getElementById("oneInfo").textContent=
+    "Context: 1 previous token\n"+
+    "Training loss: "+oneTrainLoss.toFixed(4)+"\n"+
+    "Validation loss: "+oneValLoss.toFixed(4);
+
+  document.getElementById("threeInfo").textContent=
+    "Context: 3 previous tokens\n"+
+    "Training loss: "+threeTrainLoss.toFixed(4)+"\n"+
+    "Validation loss: "+threeValLoss.toFixed(4);
+
+  let comparison="Validation comparison:\n";
+
+  if (threeValLoss<oneValLoss) {
+    comparison+="Three-token model performed better on this validation set.";
+  } else if (oneValLoss<threeValLoss) {
+    comparison+="One-token model performed better on this validation set.";
+  } else {
+    comparison+="Both models had the same validation loss.";
+  }
+
+  comparison+="\n\nThis is a small test, so results can change with different sentences.";
+
+  document.getElementById("comparison").textContent=comparison;
+
+  document.getElementById("modelInfo").textContent=
+    "Model type: Two compared neural networks\n"+
+    "Context model: 3 previous tokens\n"+
+    "Pretrained weights: None\n"+
+    "Training: From scratch\n"+
+    "Storage: Browser localStorage\n"+
+    "Saved key: "+SAVE_KEY;
+
+  document.getElementById("generated").textContent=
+    "Training finished! Enter a prompt to generate text.";
+}
+
+function loadSaved() {
+  try {
+    const saved=JSON.parse(localStorage.getItem(SAVE_KEY));
+    if (!saved || !Array.isArray(saved.words)) return;
+
+    words=saved.words;
+    ids=new Map(words.map((word,index)=>[word,index]));
+
+    function restore(data) {
+      if (!data || data.size!==words.length) return null;
+      return {
+        contextLength:data.contextLength,
+        size:data.size,
+        weights:Float64Array.from(data.weights),
+        biases:Float64Array.from(data.biases)
+      };
+    }
+
+    contextModel=restore(saved.contextModel);
+    oneModel=restore(saved.oneModel);
+
+    if (!contextModel || !oneModel) return;
+
+    document.getElementById("trainingInfo").textContent=
+      "Saved Experiment 005 model loaded.\nVocabulary size: "+words.length;
+
+    if (saved.metrics) {
+      const m=saved.metrics;
+      document.getElementById("oneInfo").textContent=
+        "Context: 1 previous token\n"+
+        "Training loss: "+m.oneTrainLoss.toFixed(4)+"\n"+
+        "Validation loss: "+m.oneValLoss.toFixed(4);
+
+      document.getElementById("threeInfo").textContent=
+        "Context: 3 previous tokens\n"+
+        "Training loss: "+m.threeTrainLoss.toFixed(4)+"\n"+
+        "Validation loss: "+m.threeValLoss.toFixed(4);
+
+      document.getElementById("comparison").textContent=
+        m.threeValLoss<m.oneValLoss
+        ? "Three-token model performed better on this validation set."
+        : "One-token model performed better on this validation set.";
+    }
+
+    document.getElementById("modelInfo").textContent=
+      "Model type: Two compared neural networks\n"+
+      "Context model: 3 previous tokens\n"+
+      "Model trained: YES\n"+
+      "Storage: Browser localStorage";
+  } catch(error) {}
+}
+
+function generateText() {
+  if (!contextModel) {
+    alert("Train Experiment 005 first.");
+    return;
+  }
+
+  const prompt=document.getElementById("prompt").value;
+  const pieces=splitText(prompt);
+  const sequence=[];
+
+  for (const piece of pieces) {
+    if (!ids.has(piece)) {
+      document.getElementById("generated").textContent=
+        "Unknown token: "+piece+
+        "\nAdd it to the training examples and train again.";
+      return;
+    }
+    sequence.push(ids.get(piece));
+  }
+
+  if (!sequence.length) {
+    alert("Enter a starting prompt.");
+    return;
+  }
+
+  const temperature=Number(
+    document.getElementById("temperature").value
+  );
+
+  const result=[...pieces];
+
+  for (let step=0;step<30;step++) {
+    const probs=probabilities(contextModel,sequence);
+    const adjusted=softmax(
+      probs.map(p=>Math.log(Math.max(p,1e-12))/temperature)
+    );
+
+    let random=Math.random();
+    let next=adjusted.length-1;
+
+    for (let i=0;i<adjusted.length;i++) {
+      random-=adjusted[i];
+      if (random<=0) {
+        next=i;
+        break;
+      }
+    }
+
+    sequence.push(next);
+    result.push(words[next]);
+  }
+
+  document.getElementById("generated").textContent=result.join("");
+}
+
+loadSaved();
+</script>
+
+</body>
+</html>
