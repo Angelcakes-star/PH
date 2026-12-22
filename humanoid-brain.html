@@ -37,7 +37,7 @@ button {
   border:0;
   border-radius:10px;
   padding:12px 16px;
-  margin-top:10px;
+  margin:5px 5px 5px 0;
   font-weight:bold;
 }
 .output {
@@ -45,62 +45,143 @@ button {
   padding:12px;
   border-radius:10px;
   overflow-wrap:anywhere;
+  white-space:pre-wrap;
 }
 </style>
 </head>
 <body>
 
 <h1>Project Humanoid ♡</h1>
-<p>Brain Laboratory · Experiment 001</p>
+<p>Brain Laboratory · Experiment 002</p>
 
 <div class="card">
-<h2>Our first tokenizer</h2>
-<p>Enter a sentence to convert it into numerical tokens.</p>
+<h2>Permanent Vocabulary</h2>
+<p>Our vocabulary now saves new words automatically!</p>
 
 <textarea id="input">Hello! How are you today?</textarea>
+
 <button onclick="tokenize()">Tokenize text</button>
 
 <h3>Vocabulary</h3>
-<div class="output" id="vocabulary">Waiting...</div>
+<div class="output" id="vocabulary">Loading...</div>
 
 <h3>Numerical tokens</h3>
 <div class="output" id="numbers">Waiting...</div>
 
 <h3>Decoded sentence</h3>
 <div class="output" id="decoded">Waiting...</div>
+
+<h3>Vocabulary information</h3>
+<div class="output" id="info">Checking storage...</div>
+
+<button onclick="resetVocabulary()">Reset vocabulary</button>
 </div>
 
 <script>
-const vocabulary = new Map();
-const reverse = [];
+const STORAGE_KEY = "humanoid_permanent_vocabulary_v2";
+
+let vocabulary = new Map();
+let reverse = [];
+
+function splitText(text) {
+  return text.match(
+    /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?|[^\s\p{L}\p{N}]/gu
+  ) || [];
+}
+
+function saveVocabulary() {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(reverse)
+    );
+    return true;
+  } catch (error) {
+    return false;
+  }
+}
+
+function loadVocabulary() {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+
+    if (saved !== null) {
+      const words = JSON.parse(saved);
+
+      if (
+        Array.isArray(words) &&
+        words.every(word => typeof word === "string") &&
+        new Set(words).size === words.length
+      ) {
+        reverse = words;
+      }
+    } else {
+      // Preserve our original Experiment 001 vocabulary.
+      reverse = splitText("Hello! How are you today?");
+    }
+  } catch (error) {
+    reverse = splitText("Hello! How are you today?");
+  }
+
+  vocabulary = new Map();
+
+  reverse.forEach((piece, id) => {
+    vocabulary.set(piece, id);
+  });
+
+  saveVocabulary();
+}
 
 function getId(piece) {
   if (!vocabulary.has(piece)) {
     const id = reverse.length;
-    vocabulary.set(piece,id);
+    vocabulary.set(piece, id);
     reverse.push(piece);
   }
+
   return vocabulary.get(piece);
 }
 
 function tokenize() {
   const text = document.getElementById("input").value;
-
-  const pieces = text.match(
-    /\s+|[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)?|[^\s\p{L}\p{N}]/gu
-  ) || [];
-
+  const pieces = splitText(text);
   const ids = pieces.map(getId);
 
+  const saved = saveVocabulary();
+
   document.getElementById("vocabulary").textContent =
-    reverse.map((piece,id)=>id+" = "+JSON.stringify(piece)).join("\n");
+    reverse.map((piece, id) =>
+      id + " = " + JSON.stringify(piece)
+    ).join("\n");
 
   document.getElementById("numbers").textContent =
     JSON.stringify(ids);
 
   document.getElementById("decoded").textContent =
-    ids.map(id=>reverse[id]).join("");
+    ids.map(id => reverse[id]).join("");
+
+  document.getElementById("info").textContent =
+    "Total vocabulary pieces: " + reverse.length +
+    "\nSaved in browser: " + (saved ? "YES" : "NO") +
+    "\nStorage system: Local browser storage";
 }
+
+function resetVocabulary() {
+  if (!confirm("Erase the saved Experiment 002 vocabulary?")) {
+    return;
+  }
+
+  localStorage.removeItem(STORAGE_KEY);
+  reverse = [];
+  vocabulary = new Map();
+
+  loadVocabulary();
+
+  document.getElementById("input").value = "";
+  tokenize();
+}
+
+loadVocabulary();
 tokenize();
 </script>
 
